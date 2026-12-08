@@ -3,7 +3,7 @@
 docker image for TeamSpeak 3 Server
 based off of `alpine:latest`
 or
-based off of `debian:bookworm`
+based off of `debian:trixie`
 
 ## Tags
 
