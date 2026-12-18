@@ -1,25 +1,34 @@
+# syntax=docker/dockerfile:1
+
+# download and extract teamspeak in its own stage so only the server files are copied into the final image
+FROM --platform=$BUILDPLATFORM mbentley/alpine:latest AS teamspeak
+
+# optionally specify a version (e.g. --build-arg TS_SERVER_VER=3.13.7); also busts the cache when the upstream version changes
+ARG TS_SERVER_VER
+
+# download teamspeak (the specified version if TS_SERVER_VER is set, otherwise the latest); GNU wget since busybox's
+#   sends https requests through http_proxy
+RUN apk add --no-cache bzip2 jq wget &&\
+  TS_SERVER_VER="${TS_SERVER_VER:-$(wget -q -O - https://www.teamspeak.com/versions/server.json | jq -r '.linux.x86_64.version')}" &&\
+  wget -nv "https://files.teamspeak-services.com/releases/server/${TS_SERVER_VER}/teamspeak3-server_linux_amd64-${TS_SERVER_VER}.tar.bz2" -O /tmp/teamspeak.tar.bz2 &&\
+  tar jxf /tmp/teamspeak.tar.bz2 -C /tmp &&\
+  mv /tmp/teamspeak3-server_* /teamspeak &&\
+  rm /tmp/teamspeak.tar.bz2
+
+
 # rebased/repackaged base image that only updates existing packages
 FROM mbentley/debian:trixie
 LABEL maintainer="Matt Bentley <mbentley@mbentley.net>"
 
 ENV TS_DIRECTORY=/opt/teamspeak
 
-# optionally pin a specific version (e.g. --build-arg TS_SERVER_VER=3.13.7); also used for cache busting
-ARG TS_SERVER_VER
 ARG DEBIAN_FRONTEND=noninteractive
 
-# install teamspeak (the pinned version if TS_SERVER_VER is set, otherwise the latest)
+# install teamspeak runtime dependencies & generate the locale
 RUN apt-get update &&\
-  apt-get install -y --no-install-recommends bzip2 ca-certificates gosu jq locales tini wget &&\
-  TS_SERVER_VER="${TS_SERVER_VER:-$(wget -q -O - https://www.teamspeak.com/versions/server.json | jq -r '.linux.x86_64.version')}" &&\
-  wget -nv "https://files.teamspeak-services.com/releases/server/${TS_SERVER_VER}/teamspeak3-server_linux_amd64-${TS_SERVER_VER}.tar.bz2" -O /tmp/teamspeak.tar.bz2 &&\
-  tar jxf /tmp/teamspeak.tar.bz2 -C /opt &&\
-  mv /opt/teamspeak3-server_* "${TS_DIRECTORY}" &&\
-  rm /tmp/teamspeak.tar.bz2 &&\
+  apt-get install -y --no-install-recommends ca-certificates gosu locales tini &&\
   sed -i -e 's/# en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen &&\
   locale-gen &&\
-  apt-get purge -y bzip2 wget &&\
-  apt-get autoremove -y &&\
   rm -rf /var/lib/apt/lists/*
 
 # set the locale
@@ -27,7 +36,14 @@ ENV LANG=en_US.UTF-8
 ENV LANGUAGE=en_US:en
 ENV LC_ALL=en_US.UTF-8
 
-COPY entrypoint.sh /entrypoint.sh
+# standalone files; --link layers don't depend on the layers below them, so they stay cached (and the push can skip
+#   them) when the layers above change
+
+# teamspeak server files
+COPY --link --from=teamspeak /teamspeak /opt/teamspeak
+
+# copy in entrypoint
+COPY --link entrypoint.sh /entrypoint.sh
 
 EXPOSE 9987/udp 10011 30033 41144
 ENTRYPOINT ["/entrypoint.sh"]
