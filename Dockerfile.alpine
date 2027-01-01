@@ -1,38 +1,19 @@
 # syntax=docker/dockerfile:1
 
-# download and extract teamspeak in its own stage so only the server files are copied into the final image
-FROM --platform=$BUILDPLATFORM mbentley/alpine:latest AS teamspeak
+# DEPRECATED: TeamSpeak stopped publishing an Alpine (musl) build of the server with 3.15.0 and the glibc build does not run on Alpine (not even with gcompat), so this image only tells existing users how to migrate and then exits. it exits non-zero so the container shows up as failed/restarting instead of silently running an outdated server
 
-# optionally specify a version (e.g. --build-arg TS_SERVER_VER=3.13.7); also busts the cache when the upstream version changes
-ARG TS_SERVER_VER
-
-# download teamspeak (the specified version if TS_SERVER_VER is set, otherwise the latest); GNU wget since busybox's
-#   sends https requests through http_proxy
-RUN apk add --no-cache bzip2 jq wget &&\
-  TS_SERVER_VER="${TS_SERVER_VER:-$(wget -q -O - https://www.teamspeak.com/versions/server.json | jq -r '.linux.x86_64.version')}" &&\
-  wget -nv "https://files.teamspeak-services.com/releases/server/${TS_SERVER_VER}/teamspeak3-server_linux_alpine-${TS_SERVER_VER}.tar.bz2" -O /tmp/teamspeak.tar.bz2 &&\
-  tar jxf /tmp/teamspeak.tar.bz2 -C /tmp &&\
-  mv /tmp/teamspeak3-server_* /teamspeak &&\
-  rm /tmp/teamspeak.tar.bz2
-
-
-# rebased/repackaged base image that only updates existing packages
 FROM mbentley/alpine:latest
 LABEL maintainer="Matt Bentley <mbentley@mbentley.net>"
 
-ENV TS_DIRECTORY=/opt/teamspeak
+COPY --link --chmod=755 <<'EOF' /deprecated.sh
+#!/bin/sh
 
-# install teamspeak runtime dependencies
-RUN apk add --no-cache ca-certificates coreutils libstdc++ su-exec tini
+echo "ERROR: the Alpine variant of mbentley/teamspeak is deprecated and no longer runs TeamSpeak" >&2
+echo "ERROR: TeamSpeak stopped publishing an Alpine build of the server starting with 3.15.0" >&2
+echo "ERROR: switch to the Debian variant (mbentley/teamspeak:latest, or :3 in place of :3-alpine); see the migration guide:" >&2
+echo "ERROR:   https://github.com/mbentley/docker-teamspeak#alpine-deprecation-and-migration" >&2
+exit 1
+EOF
 
-# standalone files; --link layers don't depend on the layers below them, so they stay cached (and the push can skip
-#   them) when the layers above change
-
-# teamspeak server files
-COPY --link --from=teamspeak /teamspeak /opt/teamspeak
-
-# copy in entrypoint
-COPY --link entrypoint.sh /entrypoint.sh
-
-EXPOSE 9987/udp 10011 30033 41144
-ENTRYPOINT ["/entrypoint.sh"]
+# ENTRYPOINT rather than CMD so the message is shown even when existing users pass TeamSpeak parameters as the command
+ENTRYPOINT ["/deprecated.sh"]
