@@ -56,6 +56,9 @@ The TeamSpeak 3.13 methods (`-e TS3SERVER_LICENSE=accept`, `license_accepted=1` 
 
 ## Advanced usage with persistent storage
 
+> [!IMPORTANT]
+> Mount your persistent storage at `/data` inside the container (the right side of `-v /data/teamspeak:/data`). Any other path, such as `/var/ts3server`, isn't used, and your data is lost when the container is re-created. Files you put in `/data`, such as `licensekey.dat` or `tsserver.yaml`, are used by the server, and the directory's ownership is set to `PUID`/`PGID` on every start.
+
 1. On your host, create necessary directories, files, and set permissions:
 
     - `mkdir -p /data/teamspeak`
@@ -76,13 +79,19 @@ The TeamSpeak 3.13 methods (`-e TS3SERVER_LICENSE=accept`, `license_accepted=1` 
 
 In order to get the credentials for your TS server, check the container logs on the first start. They show the `serveradmin` query login and password, its API key, and your `ServerAdmin` privilege key.
 
-## Setting a custom UID and GID
+## Environment variables
 
-In order to set a custom UID and GID of the teamspeak user/group, set the `PUID` and `PGID` environment variables as necessary.  Both default to `503` if not specified.
+| Variable | Default | Description |
+| -------- | ------- | ----------- |
+| `TSSERVER_LICENSE_ACCEPTED` | | `accept` to accept the [license agreement](#license-agreement) |
+| `TS3SERVER_LICENSE` | | 3.13 form of `TSSERVER_LICENSE_ACCEPTED`; `accept` also starts TeamSpeak in [3.13 compatibility mode](#existing-setups-keep-working), which keeps the raw, SSH and HTTP ServerQuery interfaces and permission hints enabled |
+| `PUID` | `503` | UID of the `teamspeak` user |
+| `PGID` | `503` | GID of the `teamspeak` group |
+| `TS3SERVER_GDPR_SAVE` | `false` | `true` stops logging client IP addresses (GDPR) |
+| `TZ` | `UTC` | Timezone (e.g. `Europe/Berlin`); log timestamps also need `TSSERVER_LOG_TIMEZONE=local` |
+| `TSSERVER_LOG_TIMEZONE` | `utc` | `local` writes log timestamps in the `TZ` timezone |
 
-## Disabling IP logging for GDPR
-
-In order to disable client IP address logging to adhere to GDPR, set `TS3SERVER_GDPR_SAVE` to `true`.  It defaults to `false`.
+Every other TeamSpeak option is also a `TSSERVER_*` variable; see [Additional Parameters](#additional-parameters).
 
 ## ServerQuery
 
@@ -95,6 +104,21 @@ All ServerQuery interfaces are disabled by default. Enable the ones you use and 
 | Web Query (HTTP) | `TSSERVER_QUERY_HTTP_ENABLED=1` | `--query-http-enable=1` | `10080` |
 
 For example, add `-e TSSERVER_QUERY_RAW_ENABLED=1 -p 10011:10011` to your run command for the raw query. To set the `serveradmin` password, use `-e TSSERVER_QUERY_ADMIN_PASSWORD=<password>`. It resets the password on every start while it's set.
+
+## Healthcheck
+
+The image doesn't define a healthcheck, but it includes `nc` (`netcat-openbsd`) so you can add your own. Check the file transfer port (`30033`), which is always enabled:
+
+```yaml
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "30033"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+```
+
+With `docker run`, use `--health-cmd 'nc -z 127.0.0.1 30033'`. A check against a ServerQuery port such as `10011` only passes while that interface is enabled; they're off by default in the new form (see [ServerQuery](#serverquery)). If a tool such as autoheal restarts unhealthy containers, a failing healthcheck shows up as TeamSpeak receiving `SIGTERM` and restarting every few minutes.
 
 ## Additional Parameters
 
@@ -187,7 +211,7 @@ TeamSpeak 3.15.0 refuses the 3.13 `name=value` parameters, `ts3server.ini` and t
 - `name=value` parameters after the image name, such as `license_accepted=1`, `serveradmin_password=...` or `inifile=/data/ts3server.ini`
 - `.ts3server_license_accepted` in the persistent storage directory, when there's no `tsserver.yaml`
 
-`TS3SERVER_GDPR_SAVE`, `PUID` and `PGID` belong to this image and are unchanged.
+`TS3SERVER_GDPR_SAVE`, `PUID` and `PGID` belong to this image and are unchanged; see [Environment variables](#environment-variables).
 
 ### Switching to the new form
 
@@ -210,6 +234,7 @@ Converting your settings once is the better choice. Then TeamSpeak starts direct
 ### Other changes
 
 - All ServerQuery interfaces are off by default in the new form. See [ServerQuery](#serverquery).
+- A healthcheck against a ServerQuery port (e.g. `nc -z 127.0.0.1 10011`) starts failing once you switch to the new form, unless you enable that interface. Check port `30033` instead; see [Healthcheck](#healthcheck).
 - Log files are named `tsserver_*` instead of `ts3server_*`, and are only readable by the owner and the group. Adapt any log rotation, monitoring, or fail2ban patterns.
 - TSDNS is no longer part of TeamSpeak, so port `41144` can be removed from your run command.
 - The SSH query host key (`ssh_host_rsa_key`) is now kept in the persistent storage directory, so it no longer changes when the container is re-created.
@@ -232,6 +257,8 @@ Both variants use the same `/data` volume layout, environment variables (`PUID`,
 1. Keep the same volume, `PUID`/`PGID`, environment variables, and ports, then re-create the container.
 
 On its first start, the Debian variant updates your database for TeamSpeak 3.15.0 (after backing up a SQLite database), and your existing settings keep working. See [Upgrading to TeamSpeak 3.15.0](#upgrading-to-teamspeak-3150) for the details, and for how to switch to the new form.
+
+If you use a healthcheck with `nc`, it keeps working: the Debian variant includes `nc` (`netcat-openbsd`) just as the Alpine variant had busybox's. See [Healthcheck](#healthcheck).
 
 > [!NOTE]
 > The Alpine variant ignored `PGID` and gave the `teamspeak` group the same ID as `PUID`. The Debian variant uses `PGID`, and changes the group ownership of your persistent data directory to it on start.
