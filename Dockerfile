@@ -1,14 +1,20 @@
 # syntax=docker/dockerfile:1
 
 # download and extract teamspeak in its own stage so only the server files are copied into the final image
-FROM --platform=$BUILDPLATFORM mbentley/alpine:latest AS teamspeak
+FROM --platform=$BUILDPLATFORM mbentley/debian:trixie AS teamspeak
 
-# optionally specify a version (e.g. --build-arg TS_SERVER_VER=3.13.7); also busts the cache when the upstream version changes
+# optionally specify a version (e.g. --build-arg TS_SERVER_VER=3.15.0); also busts the cache when the upstream version changes
 ARG TS_SERVER_VER
 
-# download teamspeak (the specified version if TS_SERVER_VER is set, otherwise the latest); GNU wget since busybox's sends https requests through http_proxy. server.json only describes the latest release, so the URL and checksum come from it when building that release; an older TS_SERVER_VER reuses its URL pattern and falls back to the legacy .tar.bz2 naming (releases before 3.15.0). tar detects the compression itself
-RUN apk add --no-cache jq wget
+ARG DEBIAN_FRONTEND=noninteractive
+
+# install the download tools
+RUN apt-get update &&\
+  apt-get install -y --no-install-recommends ca-certificates jq wget
+
+# download teamspeak (the specified version if TS_SERVER_VER is set, otherwise the latest). server.json only describes the latest release, so the URL and checksum come from it when building that release; any other TS_SERVER_VER reuses its URL pattern. runs under bash since ${VAR//pattern/replacement} isn't supported by dash (/bin/sh)
 RUN <<'EOF'
+#!/bin/bash
 set -e
 wget -q -O /tmp/server.json https://www.teamspeak.com/versions/server.json
 TS_LATEST_VER="$(jq -r '.linux.x86_64.version' /tmp/server.json)"
@@ -22,11 +28,9 @@ then
   echo "${TS_LATEST_CHECKSUM}  /tmp/teamspeak.tar" | sha256sum -c -
 else
   echo "TS_SERVER_VER=${TS_SERVER_VER} is not the latest (${TS_LATEST_VER}); no checksum available to verify against"
-  wget -nv "${TS_LATEST_URL//${TS_LATEST_VER}/${TS_SERVER_VER}}" -O /tmp/teamspeak.tar ||\
-    wget -nv "https://files.teamspeak-services.com/releases/server/${TS_SERVER_VER}/teamspeak3-server_linux_amd64-${TS_SERVER_VER}.tar.bz2" -O /tmp/teamspeak.tar
+  wget -nv "${TS_LATEST_URL//${TS_LATEST_VER}/${TS_SERVER_VER}}" -O /tmp/teamspeak.tar
 fi
 
-# extract into an empty directory since the top level directory name inside the tarball changed in 3.15.0
 mkdir /tmp/teamspeak
 tar xf /tmp/teamspeak.tar -C /tmp/teamspeak
 mv /tmp/teamspeak/* /teamspeak
